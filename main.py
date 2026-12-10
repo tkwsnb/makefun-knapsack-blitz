@@ -1,6 +1,6 @@
+import os
 from bisect import bisect_right
 from operator import itemgetter
-import os
 
 IN_DIR = "/input"
 OUT_DIR = "/output"
@@ -9,8 +9,9 @@ _get0 = itemgetter(0)
 _get1 = itemgetter(1)
 
 
-def _solve_cap(items, W):
-    if W <= 100_000 and len(items) > 8 * (W + 1):
+def _cap_dp(items, W):
+    n = len(items)
+    if n > 8 * (W + 1) and W <= 100_000:
         tmp = [(w, -v) for w, v in items]
         tmp.sort()
         pruned = []
@@ -35,12 +36,13 @@ def _solve_cap(items, W):
             nxt = W
         if nxt > cur:
             dp[cur + 1 : nxt + 1] = [dp[cur]] * (nxt - cur)
-        dp[w : nxt + 1] = map(max, dp[w : nxt + 1], [x + v for x in dp[: nxt + 1 - w]])
+        nxt1 = nxt + 1
+        dp[w:nxt1] = map(max, dp[w:nxt1], [x + v for x in dp[: nxt1 - w]])
         cur = nxt
     return dp[cur]
 
 
-def _solve_val(items, W, tv):
+def _val_dp(items, W, tv):
     items.sort(key=_get1)
     dp = [W + 1] * (tv + 1)
     dp[0] = 0
@@ -55,141 +57,147 @@ def _solve_val(items, W, tv):
     return a
 
 
-def _enum_subsets(part, W):
+def _enum_half(half, W):
     subs = [(0, 0)]
-    for w, v in part:
+    for w, v in half:
         lim = W - w
-        subs += [(cw + w, cv + v) for cw, cv in subs if cw <= lim]
+        subs += [(sw + w, sv + v) for sw, sv in subs if sw <= lim]
     return subs
 
 
-def _solve_mitm(items, W):
-    mid = (len(items) + 1) >> 1
-    left = _enum_subsets(items[:mid], W)
-    right = _enum_subsets(items[mid:], W)
+def _mitm(items, W):
+    mid = len(items) >> 1
+    left = _enum_half(items[:mid], W)
+    right = _enum_half(items[mid:], W)
     right.sort()
-
     rw = []
     rv = []
-    best_v = -1
+    max_v = -1
     for w, v in right:
-        if v > best_v:
-            if rw and rw[-1] == w:
-                rv[-1] = v
-            else:
-                rw.append(w)
-                rv.append(v)
-            best_v = v
-
-    ans = 0
-    for w, v in left:
-        tot = v + rv[bisect_right(rw, W - w) - 1]
-        if tot > ans:
-            ans = tot
-    return ans
+        if v > max_v:
+            rw.append(w)
+            rv.append(v)
+            max_v = v
+    best = 0
+    for sw, sv in left:
+        cand = sv + rv[bisect_right(rw, W - sw) - 1]
+        if cand > best:
+            best = cand
+    return best
 
 
-def _solve_frontier(items, W):
-    front = [(0, 0)]
-    for w, v in items:
-        lim = W - w
-        shifted = [(cw + w, cv + v) for cw, cv in front if cw <= lim]
-        if not shifted:
-            continue
-        merged = []
+def _frontier(items, W):
+    cur = [(0, 0)]
+    for dw, dv in items:
+        lim = W - dw
+        nxt = [(w + dw, v + dv) for w, v in cur if w <= lim]
+        res = []
         i = 0
         j = 0
-        na = len(front)
-        nb = len(shifted)
-        best_v = -1
-        while i < na and j < nb:
-            aw, av = front[i]
-            bw, bv = shifted[j]
+        la = len(cur)
+        lb = len(nxt)
+        max_v = -1
+        while i < la and j < lb:
+            aw, av = cur[i]
+            bw, bv = nxt[j]
             if aw < bw:
-                cw, cv = aw, av
+                if av > max_v:
+                    res.append((aw, av))
+                    max_v = av
                 i += 1
             elif bw < aw:
-                cw, cv = bw, bv
+                if bv > max_v:
+                    res.append((bw, bv))
+                    max_v = bv
                 j += 1
             else:
-                cw = aw
-                cv = av if av >= bv else bv
+                v = av if av >= bv else bv
+                if v > max_v:
+                    res.append((aw, v))
+                    max_v = v
                 i += 1
                 j += 1
-            if cv > best_v:
-                merged.append((cw, cv))
-                best_v = cv
-        while i < na:
-            cw, cv = front[i]
+        while i < la:
+            aw, av = cur[i]
+            if av > max_v:
+                res.append((aw, av))
+                max_v = av
             i += 1
-            if cv > best_v:
-                merged.append((cw, cv))
-                best_v = cv
-        while j < nb:
-            cw, cv = shifted[j]
+        while j < lb:
+            bw, bv = nxt[j]
+            if bv > max_v:
+                res.append((bw, bv))
+                max_v = bv
             j += 1
-            if cv > best_v:
-                merged.append((cw, cv))
-                best_v = cv
-        front = merged
-    return front[-1][1]
+        cur = res
+    return cur[-1][1]
 
 
 def solve(ws, vs, W):
+    if sum(ws) <= W:
+        return sum(vs)
     items = [(w, v) for w, v in zip(ws, vs) if v and w <= W]
     if not items:
         return 0
-
     tw = sum(map(_get0, items))
     tv = sum(map(_get1, items))
     if tw <= W:
         return tv
 
     n = len(items)
-    inf = 1 << 60
-    cap_cost = n * (W + 1) if W <= 2_000_000 else inf
-    val_cost = n * (tv + 1) if tv <= 2_000_000 else inf
-    mitm_cost = (1 << (n >> 1)) * 10 if n <= 32 else inf
+    best_method = 0
+    best_cost = 10**18
+    if W <= 2_000_000:
+        c = n * (W + 1)
+        if c < best_cost:
+            best_cost = c
+            best_method = 1
+    if tv <= 2_000_000:
+        c = n * (tv + 1)
+        if c < best_cost:
+            best_cost = c
+            best_method = 2
+    if n <= 32:
+        c = (1 << (n >> 1)) * 10
+        if c < best_cost:
+            best_cost = c
+            best_method = 3
 
-    best = cap_cost
-    if val_cost < best:
-        best = val_cost
-    if mitm_cost < best:
-        best = mitm_cost
-
-    if best == inf:
-        return _solve_frontier(items, W)
-    if best == cap_cost:
-        return _solve_cap(items, W)
-    if best == val_cost:
-        return _solve_val(items, W, tv)
-    return _solve_mitm(items, W)
+    if best_method == 1:
+        return _cap_dp(items, W)
+    if best_method == 2:
+        return _val_dp(items, W, tv)
+    if best_method == 3:
+        return _mitm(items, W)
+    return _frontier(items, W)
 
 
 def main():
-    in_name = next(name for name in os.listdir(IN_DIR) if name.endswith(".in"))
-    stem = in_name[:-3]
-
-    with open(os.path.join(IN_DIR, in_name), "rb") as f:
+    name = next(f for f in os.listdir(IN_DIR) if f.endswith(".in"))
+    stem = name[:-3]
+    with open(os.path.join(IN_DIR, name), "rb") as f:
         nums = list(map(int, f.read().split()))
 
-    t = nums[0]
-    idx = 1
+    T = nums[0]
     ans = []
-    append_ans = ans.append
-    for _ in range(t):
-        n = nums[idx]
-        W = nums[idx + 1]
-        idx += 2
-        end = idx + 2 * n
-        if n == 0 or W == 0:
-            append_ans(0)
-        else:
-            append_ans(solve(nums[idx:end:2], nums[idx + 1 : end : 2], W))
-        idx = end
+    i = 1
+    for _ in range(T):
+        n = nums[i]
+        W = nums[i + 1]
+        i += 2
+        if n == 0:
+            ans.append(0)
+            continue
+        end = i + 2 * n
+        if W == 0:
+            ans.append(0)
+            i = end
+            continue
+        ans.append(solve(nums[i:end:2], nums[i + 1 : end : 2], W))
+        i = end
 
     os.makedirs(OUT_DIR, exist_ok=True)
-    with open(os.path.join(OUT_DIR, stem + ".out"), "w", encoding="ascii") as f:
+    with open(os.path.join(OUT_DIR, stem + ".out"), "w") as f:
         f.write("\n".join(map(str, ans)) + "\n")
 
 
